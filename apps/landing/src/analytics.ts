@@ -187,6 +187,37 @@ export function startLandingAnalytics({
   script.addEventListener("load", flush);
   flush();
 
+  // Heatmaps and session replay: Umami's recorder.js, added once the page has loaded and the browser is idle. Inputs
+  // are masked and sampling is set on the Umami server. Only on the production landing page and never inside Umami's
+  // heatmap view, which shows the live page in an iframe.
+  let recorderTimer: number | undefined;
+  const addRecorder = () => {
+    if (privacySignalEnabled(navigator)) return;
+    if (document.querySelector("script[data-marktake-landing-recorder]")) return;
+    const recorder = document.createElement("script");
+    recorder.async = true;
+    recorder.src = scriptUrl.replace(/\/script\.js$/, "/recorder.js");
+    recorder.dataset.websiteId = websiteId;
+    recorder.dataset.marktakeLandingRecorder = "true";
+    document.head.append(recorder);
+  };
+  const whenIdle = () => {
+    // Safari has no requestIdleCallback; a short delay after load does the same job there.
+    if (typeof window.requestIdleCallback === "function") {
+      window.requestIdleCallback(addRecorder, { timeout: 4000 });
+    } else {
+      recorderTimer = window.setTimeout(addRecorder, 1500);
+    }
+  };
+  const recorderAllowed =
+    isProductionLandingLocation(window.location) &&
+    window.self === window.top &&
+    scriptUrl.endsWith("/script.js");
+  if (recorderAllowed) {
+    if (document.readyState === "complete") whenIdle();
+    else window.addEventListener("load", whenIdle, { once: true });
+  }
+
   const handleClick = (event: MouseEvent) => {
     const element = (event.target as Element | null)?.closest<HTMLElement>(
       "[data-analytics-action]",
@@ -234,6 +265,8 @@ export function startLandingAnalytics({
     document.removeEventListener("click", handleClick);
     window.removeEventListener("scroll", handleScroll);
     window.clearInterval(interval);
+    window.removeEventListener("load", whenIdle);
+    if (recorderTimer) window.clearTimeout(recorderTimer);
     observer.disconnect();
   };
 }
